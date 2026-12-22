@@ -1,0 +1,113 @@
+title: Player Experience
+source: games
+tags: [players, engagement, retention]
+notes: Player status and session activity based on the repository's player and play-session extracts.
+
+queries:
+  player_kpis:
+    sql: |
+      SELECT
+        (SELECT COUNT(*) FROM raw_players) AS registered_players,
+        (SELECT COUNT(DISTINCT player_id) FROM raw_play_sessions) AS players_seen,
+        (SELECT COUNT(DISTINCT session_id) FROM raw_play_sessions) AS sessions,
+        (SELECT ROUND(AVG(duration_seconds) / 60.0, 1) FROM raw_play_sessions WHERE duration_seconds BETWEEN 0 AND 21600) AS avg_valid_session_minutes
+    formats:
+      registered_players: integer
+      players_seen: integer
+      sessions: integer
+      avg_valid_session_minutes: number_full
+  monthly_activity:
+    sql: |
+      SELECT
+        CAST(DATE_TRUNC('month', CAST(session_start_at AS TIMESTAMP)) AS DATE) AS activity_month,
+        COUNT(DISTINCT player_id) AS monthly_active_players,
+        COUNT(DISTINCT session_id) AS sessions
+      FROM raw_play_sessions
+      GROUP BY 1
+      ORDER BY 1
+    formats:
+      monthly_active_players: integer
+      sessions: integer
+  account_status:
+    sql: |
+      SELECT account_status, COUNT(*) AS players
+      FROM raw_players
+      GROUP BY 1
+      ORDER BY players DESC
+    formats:
+      players: integer
+  title_engagement:
+    sql: |
+      SELECT
+        t.title_name,
+        COUNT(DISTINCT s.player_id) AS players_seen,
+        COUNT(DISTINCT s.session_id) AS sessions,
+        ROUND(AVG(CASE WHEN s.duration_seconds BETWEEN 0 AND 21600 THEN s.duration_seconds END) / 60.0, 1) AS avg_session_minutes
+      FROM raw_play_sessions AS s
+      JOIN raw_titles AS t USING (title_id)
+      GROUP BY 1
+      ORDER BY sessions DESC
+    formats:
+      players_seen: integer
+      sessions: integer
+      avg_session_minutes: number_full
+  acquisition:
+    sql: |
+      SELECT acquisition_channel, COUNT(*) AS registered_players
+      FROM raw_players
+      GROUP BY 1
+      ORDER BY registered_players DESC
+    formats:
+      registered_players: integer
+
+charts:
+  registered_players:
+    query: player_kpis
+    type: kpi
+    value: registered_players
+    label: Registered Players
+  players_seen:
+    query: player_kpis
+    type: kpi
+    value: players_seen
+    label: Players seen in sessions
+  sessions:
+    query: player_kpis
+    type: kpi
+    value: sessions
+    label: Recorded Sessions
+  avg_session:
+    query: player_kpis
+    type: kpi
+    value: avg_valid_session_minutes
+    label: Average valid session (minutes)
+  active_trend:
+    query: monthly_activity
+    type: line
+    title: Monthly Active Players
+    x: activity_month
+    y: monthly_active_players
+  status_mix:
+    query: account_status
+    type: donut
+    title: Account Status
+    color: account_status
+    theta: players
+  title_engagement:
+    query: title_engagement
+    type: bar
+    title: Session Volume by Title
+    x: title_name
+    y: sessions
+  acquisition_mix:
+    query: acquisition
+    type: bar
+    title: Player Acquisition Channel
+    x: acquisition_channel
+    y: registered_players
+
+rows:
+  - cols: [registered_players, players_seen, sessions, avg_session]
+  - active_trend
+  - cols: [status_mix, acquisition_mix]
+  - title_engagement

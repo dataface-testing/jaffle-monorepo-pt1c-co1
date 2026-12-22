@@ -1,0 +1,130 @@
+title: Live Operations & Quality
+source: games
+tags: [live-ops, releases, quality]
+notes: Session reliability, release execution and player review signals from the source extracts.
+
+queries:
+  reliability:
+    sql: |
+      SELECT
+        CAST(DATE_TRUNC('month', CAST(session_start_at AS TIMESTAMP)) AS DATE) AS activity_month,
+        COUNT(DISTINCT session_id) AS sessions,
+        COUNT(DISTINCT CASE WHEN crashed_flag THEN session_id END) AS crashed_sessions,
+        COUNT(DISTINCT CASE WHEN crashed_flag THEN session_id END) * 1.0 / NULLIF(COUNT(DISTINCT session_id), 0) AS crash_rate
+      FROM raw_play_sessions
+      GROUP BY 1
+      ORDER BY 1
+    formats:
+      sessions: integer
+      crashed_sessions: integer
+      crash_rate: percent
+  release_health:
+    sql: |
+      SELECT
+        CAST(DATE_TRUNC('month', CAST(released_at AS TIMESTAMP)) AS DATE) AS release_month,
+        COUNT(*) AS releases,
+        SUM(qa_bug_count) AS qa_bugs,
+        AVG(dev_days_actual - dev_days_estimated) AS avg_schedule_variance_days,
+        SUM(CASE WHEN is_rollback THEN 1 ELSE 0 END) AS rollbacks
+      FROM raw_releases
+      GROUP BY 1
+      ORDER BY 1
+    formats:
+      releases: integer
+      qa_bugs: integer
+      avg_schedule_variance_days: number_full
+      rollbacks: integer
+  release_detail:
+    sql: |
+      SELECT
+        t.title_name,
+        r.app_version,
+        CAST(r.released_at AS DATE) AS released_on,
+        r.release_type,
+        r.dev_days_estimated,
+        r.dev_days_actual,
+        r.dev_days_actual - r.dev_days_estimated AS schedule_variance_days,
+        r.qa_bug_count,
+        r.is_rollback
+      FROM raw_releases AS r
+      JOIN raw_titles AS t USING (title_id)
+      ORDER BY r.released_at DESC
+    formats:
+      dev_days_estimated: integer
+      dev_days_actual: integer
+      schedule_variance_days: integer
+      qa_bug_count: integer
+  reviews_by_title:
+    sql: |
+      SELECT
+        t.title_name,
+        r.platform,
+        ROUND(AVG(r.rating), 2) AS average_rating,
+        COUNT(*) AS review_count
+      FROM raw_reviews AS r
+      JOIN raw_titles AS t USING (title_id)
+      GROUP BY 1, 2
+      ORDER BY average_rating DESC
+    formats:
+      average_rating: number_full
+      review_count: integer
+  scores:
+    sql: |
+      SELECT
+        COUNT(*) AS submissions,
+        COUNT(DISTINCT player_id) AS submitting_players,
+        COUNT(DISTINCT CASE WHEN is_verified THEN score_id END) * 1.0 / NULLIF(COUNT(DISTINCT score_id), 0) AS verified_share,
+        COUNT(DISTINCT CASE WHEN flagged_for_cheating THEN score_id END) AS flagged_submissions
+      FROM raw_high_scores
+    formats:
+      submissions: integer
+      submitting_players: integer
+      verified_share: percent
+      flagged_submissions: integer
+
+charts:
+  crash_trend:
+    query: reliability
+    type: line
+    title: Monthly Crash Rate
+    x: activity_month
+    y: crash_rate
+  release_bugs:
+    query: release_health
+    type: bar
+    title: Quality Assurance Bugs by Release Month
+    x: release_month
+    y: qa_bugs
+  reviews:
+    query: reviews_by_title
+    type: bar
+    title: Average Review Rating by Title
+    x: title_name
+    y: average_rating
+    color: platform
+    tooltip: [review_count]
+  release_table:
+    query: release_detail
+    type: table
+    title: Recent Release Execution
+  submissions:
+    query: scores
+    type: kpi
+    value: submissions
+    label: Score Submissions
+  verified:
+    query: scores
+    type: kpi
+    value: verified_share
+    label: Verified Share
+  flagged:
+    query: scores
+    type: kpi
+    value: flagged_submissions
+    label: Flagged Submissions
+
+rows:
+  - cols: [submissions, verified, flagged]
+  - crash_trend
+  - cols: [release_bugs, reviews]
+  - release_table

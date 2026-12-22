@@ -1,0 +1,135 @@
+title: Studio Overview
+source: games
+tags: [leadership, finance, portfolio]
+notes: Portfolio revenue, player activity and title-level performance from the Jaffle Games seed extracts.
+
+queries:
+  headline:
+    sql: |
+      SELECT
+        SUM(CASE WHEN transaction_type IN ('refund', 'chargeback') THEN -gross_amount_usd ELSE gross_amount_usd END) AS net_revenue_usd,
+        SUM(
+          CASE WHEN transaction_type IN ('refund', 'chargeback') THEN -gross_amount_usd ELSE gross_amount_usd END
+          - CASE WHEN transaction_type IN ('refund', 'chargeback') THEN -platform_fee_usd ELSE platform_fee_usd END
+        ) AS studio_net_revenue_usd,
+        (SELECT COUNT(DISTINCT player_id) FROM raw_play_sessions) AS players_seen,
+        (SELECT COUNT(DISTINCT title_id) FROM raw_titles) AS titles
+      FROM raw_transactions
+    formats:
+      net_revenue_usd: currency
+      studio_net_revenue_usd: currency
+      players_seen: integer
+      titles: integer
+  monthly_revenue:
+    sql: |
+      SELECT
+        CAST(DATE_TRUNC('month', CAST(transaction_at AS TIMESTAMP)) AS DATE) AS activity_month,
+        SUM(CASE WHEN transaction_type IN ('refund', 'chargeback') THEN -gross_amount_usd ELSE gross_amount_usd END) AS net_revenue_usd,
+        SUM(
+          CASE WHEN transaction_type IN ('refund', 'chargeback') THEN -gross_amount_usd ELSE gross_amount_usd END
+          - CASE WHEN transaction_type IN ('refund', 'chargeback') THEN -platform_fee_usd ELSE platform_fee_usd END
+        ) AS studio_net_revenue_usd
+      FROM raw_transactions
+      GROUP BY 1
+      ORDER BY 1
+    formats:
+      net_revenue_usd: currency
+      studio_net_revenue_usd: currency
+  title_performance:
+    sql: |
+      WITH revenue AS (
+        SELECT
+          title_id,
+          SUM(CASE WHEN transaction_type IN ('refund', 'chargeback') THEN -gross_amount_usd ELSE gross_amount_usd END) AS net_revenue_usd,
+          SUM(
+            CASE WHEN transaction_type IN ('refund', 'chargeback') THEN -gross_amount_usd ELSE gross_amount_usd END
+            - CASE WHEN transaction_type IN ('refund', 'chargeback') THEN -platform_fee_usd ELSE platform_fee_usd END
+          ) AS studio_net_revenue_usd,
+          COUNT(*) AS transactions
+        FROM raw_transactions
+        GROUP BY 1
+      ),
+      activity AS (
+        SELECT title_id, COUNT(DISTINCT player_id) AS players_seen, COUNT(DISTINCT session_id) AS sessions
+        FROM raw_play_sessions
+        GROUP BY 1
+      )
+      SELECT
+        t.title_name,
+        t.genre,
+        t.monetization_model,
+        COALESCE(r.net_revenue_usd, 0) AS net_revenue_usd,
+        COALESCE(r.studio_net_revenue_usd, 0) AS studio_net_revenue_usd,
+        COALESCE(r.transactions, 0) AS transactions,
+        COALESCE(a.players_seen, 0) AS players_seen,
+        COALESCE(a.sessions, 0) AS sessions
+      FROM raw_titles AS t
+      LEFT JOIN revenue AS r USING (title_id)
+      LEFT JOIN activity AS a USING (title_id)
+      ORDER BY studio_net_revenue_usd DESC
+    formats:
+      net_revenue_usd: currency
+      studio_net_revenue_usd: currency
+      transactions: integer
+      players_seen: integer
+      sessions: integer
+  stream_mix:
+    sql: |
+      SELECT
+        CASE
+          WHEN transaction_type IN ('refund', 'chargeback') THEN 'Refunds & chargebacks'
+          WHEN transaction_type = 'premium_purchase' THEN 'Premium purchases'
+          WHEN transaction_type = 'dlc' THEN 'DLC'
+          WHEN transaction_type = 'season_pass' THEN 'Season passes'
+          ELSE 'In-app purchases'
+        END AS revenue_stream,
+        SUM(CASE WHEN transaction_type IN ('refund', 'chargeback') THEN -gross_amount_usd ELSE gross_amount_usd END) AS net_revenue_usd
+      FROM raw_transactions
+      GROUP BY 1
+      ORDER BY net_revenue_usd DESC
+    formats:
+      net_revenue_usd: currency
+
+charts:
+  net_revenue:
+    query: headline
+    type: kpi
+    value: net_revenue_usd
+    label: Net Revenue
+  studio_net:
+    query: headline
+    type: kpi
+    value: studio_net_revenue_usd
+    label: Studio net revenue
+  players_seen:
+    query: headline
+    type: kpi
+    value: players_seen
+    label: Players Seen
+  portfolio_titles:
+    query: headline
+    type: kpi
+    value: titles
+    label: Portfolio Titles
+  revenue_trend:
+    query: monthly_revenue
+    type: line
+    title: Revenue Over Time
+    x: activity_month
+    y: [net_revenue_usd, studio_net_revenue_usd]
+  title_table:
+    query: title_performance
+    type: table
+    title: Title Performance
+  stream_chart:
+    query: stream_mix
+    type: bar
+    title: Net Revenue by Stream
+    x: revenue_stream
+    y: net_revenue_usd
+
+rows:
+  - cols: [net_revenue, studio_net, players_seen, portfolio_titles]
+  - revenue_trend
+  - title_table
+  - stream_chart
